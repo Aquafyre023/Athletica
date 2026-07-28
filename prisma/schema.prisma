@@ -1,0 +1,506 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum UserRole {
+  ATHLETE
+  COACH
+  SCOUT
+  TOURNAMENT_ORGANIZER
+}
+
+enum ConnectionStatus {
+  PENDING
+  ACCEPTED
+  DECLINED
+  BLOCKED
+}
+
+enum PostType {
+  TEXT
+  IMAGE
+  VIDEO
+  POLL
+  ACHIEVEMENT
+  JOB_SHARE
+}
+
+enum Availability {
+  OPEN_TO_WORK
+  OPEN_TO_CONNECT
+  NOT_AVAILABLE
+}
+
+enum NotificationType {
+  CONNECTION_REQUEST
+  CONNECTION_ACCEPTED
+  POST_LIKE
+  POST_COMMENT
+  MESSAGE
+  JOB_APPLICATION
+  JOB_UPDATE
+  MENTION
+  SYSTEM
+  TOURNAMENT_UPDATE
+}
+
+enum JobType {
+  FULL_TIME
+  PART_TIME
+  CONTRACT
+  INTERNSHIP
+  VOLUNTEER
+}
+
+enum JobCategory {
+  COACHING
+  SCOUTING
+  MEDICAL
+  MEDIA
+  MANAGEMENT
+  TRAINING
+  FACILITY
+}
+
+enum JobApplicationStatus {
+  PENDING
+  REVIEWED
+  SHORTLISTED
+  ACCEPTED
+  REJECTED
+}
+
+enum EventType {
+  GAME
+  TRAINING
+  CONFERENCE
+  NETWORKING
+  TOURNAMENT
+  CAMP
+}
+
+enum EventAttendeeStatus {
+  GOING
+  MAYBE
+  INVITED
+  REGISTERED
+}
+
+enum ReportTargetType {
+  USER
+  POST
+  COMMENT
+  JOB
+  MESSAGE
+}
+
+enum ReportStatus {
+  PENDING
+  REVIEWED
+  RESOLVED
+  DISMISSED
+}
+
+enum SubscriptionTier {
+  FREE
+  ATHLETE_PRO
+  COACH_PRO
+  SCOUT_PRO
+  ORGANIZER_PRO
+}
+
+model User {
+  id               String           @id @default(uuid()) @db.Uuid
+  email            String           @unique
+  name             String?
+  avatarUrl        String?
+  coverImageUrl    String?
+  bio              String?          @db.Text
+  role             UserRole         @default(ATHLETE)
+  sport            String?
+  position         String?
+  team             String?
+  location         String?
+  website          String?
+  phone            String?
+  height           String?
+  weight           String?
+  age              Int?
+  experience       String?
+  socialLinks      Json?
+  subscriptionTier SubscriptionTier @default(FREE)
+  isOnboarded      Boolean          @default(false)
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+
+  profile                    Profile?
+  sentConnections            Connection[]        @relation("ConnectionRequester")
+  receivedConnections        Connection[]        @relation("ConnectionReceiver")
+  posts                      Post[]
+  postLikes                  PostLike[]
+  comments                   Comment[]
+  commentLikes               CommentLike[]
+  sentMessages               Message[]           @relation("MessageSender")
+  receivedMessages           Message[]           @relation("MessageReceiver")
+  conversationParticipants   ConversationParticipant[]
+  postedJobs                 Job[]
+  jobApplications            JobApplication[]
+  notifications              Notification[]      @relation("NotificationUser")
+  relatedNotifications       Notification[]      @relation("NotificationRelatedUser")
+  createdEvents              Event[]
+  eventAttendances           EventAttendee[]
+  savedPosts                 SavedPost[]
+  savedAthletes              SavedAthlete[]  @relation("SavedByUser")
+  savedByOthers             SavedAthlete[]  @relation("SavedAthlete")
+  followRelations            Follow[]            @relation("Following")
+  followedByRelations        Follow[]            @relation("Followers")
+  reports                    Report[]            @relation("ReportReporter")
+  tournaments                Tournament[]        @relation("TournamentOrganizer")
+  tournamentRegistrations    TournamentRegistration[]
+
+  @@map("users")
+}
+
+model Profile {
+  id             String       @id @default(uuid()) @db.Uuid
+  userId         String       @unique @db.Uuid
+  headline       String?
+  summary        String?      @db.Text
+  experience     Json?
+  education      Json?
+  skills         String[]
+  achievements   Json[]
+  stats          Json?
+  certifications String[]
+  languages      String[]
+  socialLinks    Json?
+  highlightVideos String[]
+  availability   Availability @default(NOT_AVAILABLE)
+  createdAt      DateTime     @default(now())
+  updatedAt      DateTime     @updatedAt
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model Connection {
+  id          String           @id @default(uuid()) @db.Uuid
+  requesterId String           @db.Uuid
+  receiverId  String           @db.Uuid
+  status      ConnectionStatus @default(PENDING)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  requester User @relation("ConnectionRequester", fields: [requesterId], references: [id], onDelete: Cascade)
+  receiver  User @relation("ConnectionReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+
+  @@unique([requesterId, receiverId])
+  @@map("connections")
+}
+
+model Post {
+  id            String   @id @default(uuid()) @db.Uuid
+  authorId      String   @db.Uuid
+  content       String   @db.Text
+  imageUrl      String?
+  videoUrl      String?
+  type          PostType @default(TEXT)
+  likesCount    Int      @default(0)
+  commentsCount Int      @default(0)
+  sharesCount   Int      @default(0)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  author   User          @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  likes    PostLike[]
+  comments Comment[]
+  savedBy  SavedPost[]
+
+  @@map("posts")
+}
+
+model PostLike {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  postId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@map("post_likes")
+}
+
+model Comment {
+  id              String   @id @default(uuid()) @db.Uuid
+  authorId        String   @db.Uuid
+  postId          String   @db.Uuid
+  content         String   @db.Text
+  parentCommentId String?  @db.Uuid
+  likesCount      Int      @default(0)
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+
+  author         User           @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  post           Post           @relation(fields: [postId], references: [id], onDelete: Cascade)
+  parentComment  Comment?       @relation("CommentReplies", fields: [parentCommentId], references: [id], onDelete: Cascade)
+  replies        Comment[]      @relation("CommentReplies")
+  likes          CommentLike[]
+
+  @@map("comments")
+}
+
+model CommentLike {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  commentId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  comment Comment @relation(fields: [commentId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, commentId])
+  @@map("comment_likes")
+}
+
+model Message {
+  id             String    @id @default(uuid()) @db.Uuid
+  senderId       String    @db.Uuid
+  receiverId     String    @db.Uuid
+  conversationId String    @db.Uuid
+  content        String    @db.Text
+  isRead         Boolean   @default(false)
+  readAt         DateTime?
+  createdAt      DateTime  @default(now())
+
+  sender       User         @relation("MessageSender", fields: [senderId], references: [id], onDelete: Cascade)
+  receiver     User         @relation("MessageReceiver", fields: [receiverId], references: [id], onDelete: Cascade)
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+
+  @@map("messages")
+}
+
+model Conversation {
+  id        String   @id @default(uuid()) @db.Uuid
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  messages     Message[]
+  participants ConversationParticipant[]
+
+  @@map("conversations")
+}
+
+model ConversationParticipant {
+  id             String    @id @default(uuid()) @db.Uuid
+  conversationId String    @db.Uuid
+  userId         String    @db.Uuid
+  lastReadAt     DateTime?
+
+  conversation Conversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([conversationId, userId])
+  @@map("conversation_participants")
+}
+
+model Job {
+  id               String          @id @default(uuid()) @db.Uuid
+  posterId         String          @db.Uuid
+  title            String
+  description      String          @db.Text
+  company          String
+  location         String?
+  type             JobType
+  sport            String?
+  category         JobCategory
+  salaryMin        Int?
+  salaryMax        Int?
+  salaryCurrency   String?         @default("USD")
+  requirements     String[]
+  benefits         String[]
+  applicationUrl   String?
+  applicationEmail String?
+  deadline         DateTime?
+  isActive         Boolean         @default(true)
+  createdAt        DateTime        @default(now())
+  updatedAt        DateTime        @updatedAt
+
+  poster      User             @relation(fields: [posterId], references: [id], onDelete: Cascade)
+  applications JobApplication[]
+
+  @@map("jobs")
+}
+
+model JobApplication {
+  id          String              @id @default(uuid()) @db.Uuid
+  jobId       String              @db.Uuid
+  applicantId String              @db.Uuid
+  coverLetter String?             @db.Text
+  resumeUrl   String?
+  status      JobApplicationStatus @default(PENDING)
+  createdAt   DateTime            @default(now())
+  updatedAt   DateTime            @updatedAt
+
+  job      Job      @relation(fields: [jobId], references: [id], onDelete: Cascade)
+  applicant User   @relation(fields: [applicantId], references: [id], onDelete: Cascade)
+
+  @@unique([jobId, applicantId])
+  @@map("job_applications")
+}
+
+model Notification {
+  id            String           @id @default(uuid()) @db.Uuid
+  userId        String           @db.Uuid
+  type          NotificationType
+  title         String
+  content       String
+  linkUrl       String?
+  isRead        Boolean          @default(false)
+  relatedUserId String?          @db.Uuid
+  relatedPostId String?          @db.Uuid
+  relatedJobId  String?          @db.Uuid
+  createdAt     DateTime         @default(now())
+
+  user        User  @relation("NotificationUser", fields: [userId], references: [id], onDelete: Cascade)
+  relatedUser User? @relation("NotificationRelatedUser", fields: [relatedUserId], references: [id], onDelete: SetNull)
+
+  @@index([userId, isRead])
+  @@index([userId, createdAt(sort: Desc)])
+  @@map("notifications")
+}
+
+model Event {
+  id            String    @id @default(uuid()) @db.Uuid
+  creatorId     String    @db.Uuid
+  tournamentId  String?   @db.Uuid
+  title         String
+  description   String?   @db.Text
+  location      String?
+  startTime     DateTime
+  endTime       DateTime?
+  sport         String?
+  type          EventType
+  maxAttendees  Int?
+  coverImageUrl String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  creator    User              @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  tournament Tournament?       @relation(fields: [tournamentId], references: [id], onDelete: SetNull)
+  attendees  EventAttendee[]
+
+  @@map("events")
+}
+
+model EventAttendee {
+  id        String              @id @default(uuid()) @db.Uuid
+  eventId   String              @db.Uuid
+  userId    String              @db.Uuid
+  status    EventAttendeeStatus @default(GOING)
+
+  event Event @relation(fields: [eventId], references: [id], onDelete: Cascade)
+  user  User  @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([eventId, userId])
+  @@map("event_attendees")
+}
+
+model SavedPost {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  postId    String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  post Post @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, postId])
+  @@map("saved_posts")
+}
+
+model SavedAthlete {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  athleteId String   @db.Uuid
+  createdAt DateTime @default(now())
+
+  savedByUser User @relation("SavedByUser", fields: [userId], references: [id], onDelete: Cascade)
+  savedAthlete User @relation("SavedAthlete", fields: [athleteId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, athleteId])
+  @@map("saved_athletes")
+}
+
+model Tournament {
+  id              String    @id @default(uuid()) @db.Uuid
+  organizerId     String    @db.Uuid
+  title           String
+  description     String?   @db.Text
+  location        String?
+  startTime       DateTime
+  endTime         DateTime?
+  sport           String?
+  maxParticipants Int?
+  prizePool       String?
+  registrationUrl String?
+  coverImageUrl   String?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  organizer     User                    @relation("TournamentOrganizer", fields: [organizerId], references: [id], onDelete: Cascade)
+  registrations TournamentRegistration[]
+  events        Event[]
+
+  @@map("tournaments")
+}
+
+model TournamentRegistration {
+  id            String   @id @default(uuid()) @db.Uuid
+  tournamentId  String   @db.Uuid
+  athleteId     String   @db.Uuid
+  registeredAt  DateTime @default(now())
+
+  tournament Tournament @relation(fields: [tournamentId], references: [id], onDelete: Cascade)
+  athlete    User       @relation(fields: [athleteId], references: [id], onDelete: Cascade)
+
+  @@unique([tournamentId, athleteId])
+  @@map("tournament_registrations")
+}
+
+model Follow {
+  id          String   @id @default(uuid()) @db.Uuid
+  followerId  String   @db.Uuid
+  followingId String   @db.Uuid
+  createdAt   DateTime @default(now())
+
+  follower  User @relation("Following", fields: [followerId], references: [id], onDelete: Cascade)
+  following User @relation("Followers", fields: [followingId], references: [id], onDelete: Cascade)
+
+  @@unique([followerId, followingId])
+  @@map("follows")
+}
+
+model Report {
+  id          String           @id @default(uuid()) @db.Uuid
+  reporterId  String           @db.Uuid
+  reason      String
+  description String?          @db.Text
+  targetType  ReportTargetType
+  targetId    String           @db.Uuid
+  status      ReportStatus     @default(PENDING)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  reporter User @relation("ReportReporter", fields: [reporterId], references: [id], onDelete: Cascade)
+
+  @@index([targetType, targetId])
+  @@map("reports")
+}
