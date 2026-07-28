@@ -6,7 +6,10 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
-  const connectionString = process.env.DATABASE_URL!;
+  let connectionString = process.env.DATABASE_URL!;
+  if (!connectionString.includes("sslmode")) {
+    connectionString += (connectionString.includes("?") ? "&" : "?") + "sslmode=require";
+  }
   const adapter = new PrismaPg({ connectionString });
   return new PrismaClient({ adapter });
 }
