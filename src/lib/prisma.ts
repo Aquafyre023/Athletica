@@ -1,3 +1,4 @@
+import { Pool } from "pg";
 import { PrismaClient } from "@/generated/prisma";
 import { PrismaPg } from "@prisma/adapter-pg";
 
@@ -6,11 +7,11 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 function createPrismaClient() {
-  let connectionString = process.env.DATABASE_URL!;
-  if (!connectionString.includes("sslmode")) {
-    connectionString += (connectionString.includes("?") ? "&" : "?") + "sslmode=require";
-  }
-  const adapter = new PrismaPg({ connectionString });
+  const pool = new Pool({
+    connectionString: process.env.DATABASE_URL!,
+    ssl: { rejectUnauthorized: false },
+  });
+  const adapter = new PrismaPg(pool);
   return new PrismaClient({ adapter });
 }
 
