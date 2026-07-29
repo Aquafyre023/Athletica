@@ -1,5 +1,4 @@
 import { createClient } from "@/lib/supabase/server";
-import { createAdminClient } from "@/lib/supabase/admin";
 
 import { CreatePost } from "@/components/feed/create-post";
 import { PostFeed } from "@/components/feed/post-feed";
@@ -13,9 +12,7 @@ export default async function FeedPage() {
 
   if (!user) return null;
 
-  const admin = createAdminClient();
-
-  const { data: dbUser } = await admin
+  const { data: dbUser } = await supabase
     .from("users")
     .select("id, name, avatarUrl, role, sport, team, location, position, subscriptionTier")
     .eq("id", user.id)
@@ -23,39 +20,39 @@ export default async function FeedPage() {
 
   if (!dbUser) return null;
 
-  const { data: posts } = await admin
+  const { data: posts } = await supabase
     .from("posts")
     .select("id, authorId, content, type, mediaUrl, createdAt, author:authorId(id, name, avatarUrl, role, sport, team)")
     .order("createdAt", { ascending: false })
     .limit(20);
 
-  const { count: connectionsCount } = await admin
+  const { count: connectionsCount } = await supabase
     .from("connections")
     .select("*", { count: "exact", head: true })
     .or(`requesterId.eq.${user.id},receiverId.eq.${user.id}`)
     .eq("status", "ACCEPTED");
 
-  const { count: postsCount } = await admin
+  const { count: postsCount } = await supabase
     .from("posts")
     .select("*", { count: "exact", head: true })
     .eq("authorId", user.id);
 
   const enrichedPosts = await Promise.all(
     (posts ?? []).map(async (post: any) => {
-      const { data: likes } = await admin
+      const { data: likes } = await supabase
         .from("post_likes")
         .select("id, userId, user:userId(id, name, avatarUrl)")
         .eq("postId", post.id)
         .limit(3);
 
-      const { data: likedByMe } = await admin
+      const { data: likedByMe } = await supabase
         .from("post_likes")
         .select("id")
         .eq("postId", post.id)
         .eq("userId", user.id)
         .maybeSingle();
 
-      const { data: savedByMe } = await admin
+      const { data: savedByMe } = await supabase
         .from("saved_posts")
         .select("id")
         .eq("postId", post.id)
