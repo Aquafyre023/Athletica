@@ -1,5 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
-import { prisma } from "@/lib/prisma";
+import { createAdminClient } from "@/lib/supabase/admin";
 
 import { CreatePost } from "@/components/feed/create-post";
 import { PostFeed } from "@/components/feed/post-feed";
@@ -13,74 +13,58 @@ export default async function FeedPage() {
 
   if (!user) return null;
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: {
-      id: true,
-      name: true,
-      avatarUrl: true,
-      role: true,
-      sport: true,
-      team: true,
-      location: true,
-      position: true,
-      subscriptionTier: true,
-    },
-  });
+  const admin = createAdminClient();
+
+  const { data: dbUser } = await admin
+    .from("users")
+    .select("id, name, avatarUrl, role, sport, team, location, position, subscriptionTier")
+    .eq("id", user.id)
+    .single();
 
   if (!dbUser) return null;
 
-  const [posts, connectionsCount, postsCount] = await Promise.all([
-    prisma.post.findMany({
-      orderBy: { createdAt: "desc" },
-      take: 20,
-      include: {
-        author: {
-          select: {
-            id: true,
-            name: true,
-            avatarUrl: true,
-            role: true,
-            sport: true,
-            team: true,
-          },
-        },
-      },
-    }),
-    prisma.connection.count({
-      where: {
-        OR: [{ requesterId: user.id }, { receiverId: user.id }],
-        status: "ACCEPTED",
-      },
-    }),
-    prisma.post.count({
-      where: { authorId: user.id },
-    }),
-  ]);
+  const { data: posts } = await admin
+    .from("posts")
+    .select("id, authorId, content, type, mediaUrl, createdAt, author:authorId(id, name, avatarUrl, role, sport, team)")
+    .order("createdAt", { ascending: false })
+    .limit(20);
+
+  const { count: connectionsCount } = await admin
+    .from("connections")
+    .select("*", { count: "exact", head: true })
+    .or(`requesterId.eq.${user.id},receiverId.eq.${user.id}`)
+    .eq("status", "ACCEPTED");
+
+  const { count: postsCount } = await admin
+    .from("posts")
+    .select("*", { count: "exact", head: true })
+    .eq("authorId", user.id);
 
   const enrichedPosts = await Promise.all(
-    posts.map(async (post: any) => {
-      const [likes, likedByMe, savedByMe] = await Promise.all([
-        prisma.postLike.findMany({
-          where: { postId: post.id },
-          take: 3,
-          include: {
-            user: {
-              select: { id: true, name: true, avatarUrl: true },
-            },
-          },
-        }),
-        prisma.postLike.findFirst({
-          where: { postId: post.id, userId: user.id },
-        }),
-        prisma.savedPost.findFirst({
-          where: { postId: post.id, userId: user.id },
-        }),
-      ]);
+    (posts ?? []).map(async (post: any) => {
+      const { data: likes } = await admin
+        .from("post_likes")
+        .select("id, userId, user:userId(id, name, avatarUrl)")
+        .eq("postId", post.id)
+        .limit(3);
+
+      const { data: likedByMe } = await admin
+        .from("post_likes")
+        .select("id")
+        .eq("postId", post.id)
+        .eq("userId", user.id)
+        .maybeSingle();
+
+      const { data: savedByMe } = await admin
+        .from("saved_posts")
+        .select("id")
+        .eq("postId", post.id)
+        .eq("userId", user.id)
+        .maybeSingle();
 
       return {
         ...post,
-        likes,
+        likes: likes ?? [],
         likedByMe: !!likedByMe,
         savedByMe: !!savedByMe,
         comments: [],
@@ -93,7 +77,7 @@ export default async function FeedPage() {
       <div className="hidden xl:block w-[300px] shrink-0">
         <UserSummaryCard
           user={dbUser}
-          stats={{ connections: connectionsCount, posts: postsCount }}
+          stats={{ connections: connectionsCount ?? 0, posts: postsCount ?? 0 }}
         />
       </div>
 

@@ -14,7 +14,11 @@ function createPrismaClient() {
   const pool = new Pool({
     connectionString: url,
     ssl: { rejectUnauthorized: false },
+    max: 1,
+    idleTimeoutMillis: 0,
+    connectionTimeoutMillis: 15000,
   });
+  pool.on("error", (err) => console.error("Pool error:", err.message));
   const adapter = new PrismaPg(pool);
   return new PrismaClient({ adapter });
 }
