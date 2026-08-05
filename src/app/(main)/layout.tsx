@@ -39,7 +39,7 @@ export default async function MainAppLayout({
   });
 
   if (!fullUser) {
-    redirect("/sign-in");
+    redirect("/onboarding");
   }
 
   return (

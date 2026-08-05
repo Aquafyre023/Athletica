@@ -74,6 +74,7 @@ export default function SignUpPage() {
         password,
         options: {
           data: { name: name.trim() },
+          emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
         },
       });
 
