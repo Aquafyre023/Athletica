@@ -28,7 +28,7 @@ export async function updateSession(request: NextRequest) {
 
 export async function middleware(request: NextRequest) {
   const pathname = request.nextUrl.pathname;
-  const publicRoutes = ["/", "/sign-in", "/sign-up", "/forgot-password", "/api"];
+  const publicRoutes = ["/", "/sign-in", "/sign-up", "/forgot-password", "/auth/callback", "/api"];
   const isPublicRoute = publicRoutes.some(
     (route) => pathname === route || pathname.startsWith(route + "/")
   );

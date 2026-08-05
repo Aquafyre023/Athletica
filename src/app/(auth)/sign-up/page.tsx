@@ -69,7 +69,7 @@ export default function SignUpPage() {
     setLoading(true);
 
     try {
-      const { error: signUpError } = await supabase.auth.signUp({
+      const { data, error: signUpError } = await supabase.auth.signUp({
         email: email.trim(),
         password,
         options: {
@@ -82,6 +82,11 @@ export default function SignUpPage() {
         return;
       }
 
+      if (!data.session) {
+        setSuccess(true);
+        return;
+      }
+
       router.push("/onboarding");
     } catch {
       setError("An unexpected error occurred. Please try again.");
@@ -89,6 +94,32 @@ export default function SignUpPage() {
       setLoading(false);
     }
   };
+
+  if (success) {
+    return (
+      <Card className="bg-card border-border">
+        <CardContent className="text-center py-12">
+          <div className="w-16 h-16 mx-auto mb-4 bg-primary/10 rounded-full flex items-center justify-center">
+            <Mail className="h-8 w-8 text-primary" />
+          </div>
+          <h2 className="text-xl font-bold text-foreground mb-2">
+            Check your email
+          </h2>
+          <p className="text-sm text-muted-foreground mb-6">
+            We&apos;ve sent a confirmation link to{" "}
+            <span className="font-medium text-foreground">{email}</span>. Please
+            check your inbox to verify your account.
+          </p>
+          <Link
+            href="/sign-in"
+            className="text-sm text-primary hover:text-primary/80 font-medium"
+          >
+            Back to Sign In
+          </Link>
+        </CardContent>
+      </Card>
+    );
+  }
 
   return (
     <Card className="bg-card border-border">
