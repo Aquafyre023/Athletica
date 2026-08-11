@@ -4,7 +4,7 @@ import { useState, useRef, useEffect, useCallback } from "react";
 import { Avatar } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ArrowLeft, Send } from "lucide-react";
+import { ArrowLeft, Send, Trash2 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { formatDistanceToNowStrict } from "date-fns";
 import type { MessageWithSender } from "@/types";
@@ -21,6 +21,7 @@ interface ChatAreaProps {
   };
   onSend: (content: string) => void;
   onBack: () => void;
+  onDelete?: (messageId: string) => void;
   loading?: boolean;
 }
 
@@ -31,6 +32,7 @@ export function ChatArea({
   otherUser,
   onSend,
   onBack,
+  onDelete,
   loading = false,
 }: ChatAreaProps) {
   const [input, setInput] = useState("");
@@ -129,10 +131,19 @@ export function ChatArea({
                 <div
                   key={msg.id}
                   className={cn(
-                    "flex",
-                    isSent ? "justify-end" : "justify-start"
+                    "flex group",
+                    isSent ? "justify-end items-end" : "justify-start"
                   )}
                 >
+                  {isSent && onDelete && (
+                    <button
+                      onClick={() => onDelete(msg.id)}
+                      title="Delete message"
+                      className="self-center mr-1.5 p-1 rounded-md text-muted-foreground/40 hover:text-destructive hover:bg-destructive/10 opacity-0 group-hover:opacity-100 transition-opacity"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  )}
                   <div
                     className={cn(
                       "max-w-[70%] rounded-2xl px-4 py-2.5",

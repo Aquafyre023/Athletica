@@ -5,10 +5,12 @@ import { ConversationList } from "@/components/messages/conversation-list";
 import { ChatArea } from "@/components/messages/chat-area";
 import type { ConversationWithParticipants, MessageWithSender } from "@/types";
 import {
+  getConversations,
   getOrCreateConversation,
   getConversationMessages,
   sendMessage,
   getUserById,
+  deleteMessage,
 } from "@/actions/message";
 
 interface MessagesClientProps {
@@ -121,6 +123,18 @@ export function MessagesClient({
     setShowChat(false);
   };
 
+  const handleDeleteMessage = async (messageId: string) => {
+    const result = await deleteMessage(messageId);
+    if (!result.success) return;
+
+    setMessages((prev) => prev.filter((m) => m.id !== messageId));
+
+    const convResult = await getConversations();
+    if (!convResult.error) {
+      setConversations(convResult.data);
+    }
+  };
+
   return (
     <div className="flex h-[calc(100vh-4rem)] border border-border rounded-xl overflow-hidden bg-card">
       <div
@@ -149,6 +163,7 @@ export function MessagesClient({
             otherUser={otherUser}
             onSend={handleSend}
             onBack={handleBack}
+            onDelete={handleDeleteMessage}
             loading={loadingMessages}
           />
         ) : (

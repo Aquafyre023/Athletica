@@ -163,8 +163,7 @@ export async function getUserById(userId: string): Promise<{
 export async function sendMessage(conversationId: string, content: string): Promise<{
   data: MessageWithSender | null;
   error: string | null;
-}> {
-  try {
+}> {  try {
     const user = await getCurrentUser();
 
     const participation = await prisma.conversationParticipant.findUnique({
@@ -215,6 +214,35 @@ export async function sendMessage(conversationId: string, content: string): Prom
     return {
       data: null,
       error: error instanceof Error ? error.message : "Failed to send message",
+    };
+  }
+}
+
+export async function deleteMessage(messageId: string): Promise<{
+  success: boolean;
+  error: string | null;
+}> {
+  try {
+    const user = await getCurrentUser();
+
+    const message = await prisma.message.findUnique({
+      where: { id: messageId },
+      select: { id: true, senderId: true },
+    });
+
+    if (!message) throw new Error("Message not found");
+    if (message.senderId !== user.id) {
+      throw new Error("You can only delete messages you sent");
+    }
+
+    await prisma.message.delete({ where: { id: messageId } });
+
+    revalidatePath("/messages");
+    return { success: true, error: null };
+  } catch (error) {
+    return {
+      success: false,
+      error: error instanceof Error ? error.message : "Failed to delete message",
     };
   }
 }
