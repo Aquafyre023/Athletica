@@ -1,4 +1,5 @@
 import { createClient } from "@/lib/supabase/server";
+import { getSessionUser } from "@/lib/session";
 
 import { CreatePost } from "@/components/feed/create-post";
 import { PostFeed } from "@/components/feed/post-feed";
@@ -6,9 +7,7 @@ import { UserSummaryCard } from "@/components/feed/user-summary-card";
 
 export default async function FeedPage() {
   const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
 
   if (!user) return null;
 
@@ -37,37 +36,41 @@ export default async function FeedPage() {
     .select("*", { count: "exact", head: true })
     .eq("authorId", user.id);
 
-  const enrichedPosts = await Promise.all(
-    (posts ?? []).map(async (post: any) => {
-      const { data: likes } = await supabase
-        .from("post_likes")
-        .select("id, userId, user:userId(id, name, avatarUrl)")
-        .eq("postId", post.id)
-        .limit(3);
+  const postIds = (posts ?? []).map((p: any) => p.id);
 
-      const { data: likedByMe } = await supabase
-        .from("post_likes")
-        .select("id")
-        .eq("postId", post.id)
-        .eq("userId", user.id)
-        .maybeSingle();
+  let allLikes: any[] = [];
+  let likedByMe: any[] = [];
+  let savedByMe: any[] = [];
 
-      const { data: savedByMe } = await supabase
+  if (postIds.length > 0) {
+    const [likesRes, likedRes, savedRes] = await Promise.all([
+      supabase
+        .from("post_likes")
+        .select("id, userId, postId, user:userId(id, name, avatarUrl)")
+        .in("postId", postIds),
+      supabase
+        .from("post_likes")
+        .select("id, postId")
+        .in("postId", postIds)
+        .eq("userId", user.id),
+      supabase
         .from("saved_posts")
-        .select("id")
-        .eq("postId", post.id)
-        .eq("userId", user.id)
-        .maybeSingle();
+        .select("id, postId")
+        .in("postId", postIds)
+        .eq("userId", user.id),
+    ]);
+    allLikes = likesRes.data ?? [];
+    likedByMe = likedRes.data ?? [];
+    savedByMe = savedRes.data ?? [];
+  }
 
-      return {
-        ...post,
-        likes: likes ?? [],
-        likedByMe: !!likedByMe,
-        savedByMe: !!savedByMe,
-        comments: [],
-      };
-    })
-  );
+  const enrichedPosts = (posts ?? []).map((post: any) => ({
+    ...post,
+    likes: allLikes.filter((l) => l.postId === post.id).slice(0, 3),
+    likedByMe: likedByMe.some((l) => l.postId === post.id),
+    savedByMe: savedByMe.some((s) => s.postId === post.id),
+    comments: [],
+  }));
 
   return (
     <div className="flex gap-6">

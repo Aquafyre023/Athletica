@@ -21,7 +21,17 @@ export async function updateSession(request: NextRequest) {
     }
   );
 
-  await supabase.auth.getUser();
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const expired = session?.expires_at
+    ? session.expires_at <= Date.now() / 1000
+    : false;
+
+  if (!session || expired) {
+    await supabase.auth.getUser();
+  }
 
   return supabaseResponse;
 }
@@ -40,6 +50,6 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
-    "/((?!_next/static|_next/image|favicon.ico|.*\\.(?:svg|png|jpg|jpeg|gif|webp)$).*)",
+    "/((?!_next/static|_next/image|favicon.ico|\\.(?:svg|png|jpg|jpeg|gif|webp)$|/?$|(?:sign-in|sign-up|forgot-password|auth/callback)/?$|api(?:/|$)).*)",
   ],
 };

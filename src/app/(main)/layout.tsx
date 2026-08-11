@@ -1,6 +1,5 @@
 import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
-import { prisma } from "@/lib/prisma";
+import { getSessionUser, getDbUser } from "@/lib/session";
 import { MainLayout } from "@/components/layout/main-layout";
 
 export default async function MainAppLayout({
@@ -8,37 +7,15 @@ export default async function MainAppLayout({
 }: {
   children: React.ReactNode;
 }) {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  const user = await getSessionUser();
 
   if (!user) {
     redirect("/sign-in");
   }
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: { id: true, isOnboarded: true },
-  });
+  const fullUser = await getDbUser(user.id);
 
-  if (dbUser && !dbUser.isOnboarded) {
-    redirect("/onboarding");
-  }
-
-  const fullUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: {
-      id: true,
-      name: true,
-      avatarUrl: true,
-      email: true,
-      role: true,
-      sport: true,
-    },
-  });
-
-  if (!fullUser) {
+  if (!fullUser || !fullUser.isOnboarded) {
     redirect("/onboarding");
   }
 
