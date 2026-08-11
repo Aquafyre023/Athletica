@@ -1,6 +1,8 @@
-import { redirect } from "next/navigation";
-import { createClient } from "@/lib/supabase/server";
-import { prisma } from "@/lib/prisma";
+"use client";
+
+import * as React from "react";
+import { useRouter } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 import {
   Users,
   FileText,
@@ -31,103 +33,167 @@ const ROLE_COLORS: Record<string, string> = {
   TOURNAMENT_ORGANIZER: "text-amber-400 bg-amber-500/10",
 };
 
-export default async function DashboardPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export default function DashboardPage() {
+  const supabase = createClient();
+  const router = useRouter();
+  const [data, setData] = React.useState<null | {
+    dbUser: any;
+    followersCount: number;
+    followingCount: number;
+    postsCount: number;
+    recentPosts: any[];
+    recentNotifications: any[];
+    upcomingEvents: any[];
+    connectionsCount: number;
+  }>(null);
 
-  if (!user) redirect("/sign-in");
+  React.useEffect(() => {
+    let alive = true;
+    (async () => {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!user) return;
+      const { data: dbUser } = await supabase
+        .from("users")
+        .select("id, name, avatarUrl, role, sport, subscriptionTier")
+        .eq("id", user.id)
+        .single();
+      if (!dbUser) return;
+      if (dbUser.role === "SCOUT") {
+        router.replace("/dashboard/scout");
+        return;
+      }
+      const userId = user.id;
+      const [
+        followersResult,
+        followingResult,
+        postsResult,
+        recentPostsResult,
+        notificationsResult,
+        eventsResult,
+        connectionsResult,
+      ] = await Promise.all([
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("receiverId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("requesterId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("posts")
+          .select("id", { count: "exact", head: true })
+          .eq("authorId", userId),
+        supabase
+          .from("posts")
+          .select("id, content, createdAt")
+          .eq("authorId", userId)
+          .order("createdAt", { ascending: false })
+          .limit(5),
+        supabase
+          .from("notifications")
+          .select(
+            "id, type, content, linkUrl, createdAt, relatedUser:relatedUserId(id, name, avatarUrl)"
+          )
+          .eq("userId", userId)
+          .order("createdAt", { ascending: false })
+          .limit(8),
+        supabase
+          .from("events")
+          .select("id, title, location, startTime")
+          .gte("startTime", new Date().toISOString())
+          .order("startTime", { ascending: true })
+          .limit(5),
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .or(`requesterId.eq.${userId},receiverId.eq.${userId}`)
+          .eq("status", "ACCEPTED"),
+      ]);
+      if (!alive) return;
+      const followersCount = followersResult.count ?? 0;
+      const followingCount = followingResult.count ?? 0;
+      const postsCount = postsResult.count ?? 0;
+      const connectionsCount = connectionsResult.count ?? 0;
+      const recentPosts = (recentPostsResult.data ?? []).map((post: any) => post);
+      const recentNotifications = notificationsResult.data ?? [];
+      const upcomingEvents = eventsResult.data ?? [];
+      const postsWithCounts = await Promise.all(
+        recentPosts.map(async (post: any) => {
+          const [likesResult, commentsResult] = await Promise.all([
+            supabase
+              .from("post_likes")
+              .select("id", { count: "exact", head: true })
+              .eq("postId", post.id),
+            supabase
+              .from("comments")
+              .select("id", { count: "exact", head: true })
+              .eq("postId", post.id),
+          ]);
+          return {
+            ...post,
+            _count: {
+              likes: likesResult.count ?? 0,
+              comments: commentsResult.count ?? 0,
+            },
+          };
+        })
+      );
+      setData({
+        dbUser,
+        followersCount,
+        followingCount,
+        postsCount,
+        recentPosts: postsWithCounts,
+        recentNotifications,
+        upcomingEvents,
+        connectionsCount,
+      });
+    })();
+    return () => {
+      alive = false;
+    };
+  }, []);
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: {
-      id: true,
-      name: true,
-      avatarUrl: true,
-      role: true,
-      sport: true,
-      subscriptionTier: true,
-    },
-  });
-
-  if (!dbUser) redirect("/sign-in");
-
-  if (dbUser.role === "SCOUT") {
-    redirect("/dashboard/scout");
+  if (!data) {
+    return (
+      <div className="max-w-6xl mx-auto pb-12 animate-pulse">
+        <div className="h-12 w-64 rounded-xl bg-gray-800 mb-8" />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+          {Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className="h-28 rounded-xl bg-gray-900 border border-gray-800" />
+          ))}
+        </div>
+      </div>
+    );
   }
 
-  const [
-    followersCount,
-    followingCount,
-    postsCount,
-    recentPosts,
-    recentNotifications,
-    upcomingEvents,
-    connectionsCount,
-  ] = await Promise.all([
-    prisma.connection.count({
-      where: { receiverId: user.id, status: "ACCEPTED" },
-    }),
-    prisma.connection.count({
-      where: { requesterId: user.id, status: "ACCEPTED" },
-    }),
-    prisma.post.count({ where: { authorId: user.id } }),
-    prisma.post.findMany({
-      where: { authorId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-      include: {
-        _count: { select: { likes: true, comments: true } },
-      },
-    }),
-    prisma.notification.findMany({
-      where: { userId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 8,
-      include: {
-        relatedUser: {
-          select: { id: true, name: true, avatarUrl: true },
-        },
-      },
-    }),
-    prisma.event.findMany({
-      where: {
-        startTime: { gte: new Date() },
-      },
-      orderBy: { startTime: "asc" },
-      take: 5,
-    }),
-    prisma.connection.count({
-      where: {
-        OR: [{ requesterId: user.id }, { receiverId: user.id }],
-        status: "ACCEPTED",
-      },
-    }),
-  ]);
-
-  const profileViews = Math.floor(followersCount * 2.3 + postsCount * 1.5);
-  const roleLabel = ROLE_LABELS[dbUser.role] ?? dbUser.role;
-  const roleColor = ROLE_COLORS[dbUser.role] ?? "text-gray-400 bg-gray-500/10";
+  const profileViews = Math.floor(data.followersCount * 2.3 + data.postsCount * 1.5);
+  const roleLabel = ROLE_LABELS[data.dbUser.role] ?? data.dbUser.role;
+  const roleColor = ROLE_COLORS[data.dbUser.role] ?? "text-gray-400 bg-gray-500/10";
 
   const statCards = [
     {
       label: "Followers",
-      value: followersCount,
+      value: data.followersCount,
       icon: Users,
       color: "text-blue-400",
       bgColor: "bg-blue-500/10",
     },
     {
       label: "Posts",
-      value: postsCount,
+      value: data.postsCount,
       icon: FileText,
       color: "text-purple-400",
       bgColor: "bg-purple-500/10",
     },
     {
       label: "Connections",
-      value: connectionsCount,
+      value: data.connectionsCount,
       icon: Link2,
       color: "text-green-400",
       bgColor: "bg-green-500/10",
@@ -142,10 +208,10 @@ export default async function DashboardPage() {
   ];
 
   const quickActions = (() => {
-    switch (dbUser.role) {
+    switch (data.dbUser.role) {
       case "ATHLETE":
         return [
-          { label: "Edit Profile", href: `/profile/${user.id}`, icon: Settings },
+          { label: "Edit Profile", href: `/profile/${data.dbUser.id}`, icon: Settings },
           { label: "Find Tournaments", href: "/tournaments", icon: Trophy },
           { label: "Grow Network", href: "/network", icon: UserPlus },
           { label: "View Feed", href: "/feed", icon: Zap },
@@ -194,7 +260,7 @@ export default async function DashboardPage() {
           </div>
           <div>
             <h1 className="text-2xl font-bold text-white">
-              Welcome back, {dbUser.name ?? "there"}
+              Welcome back, {data.dbUser.name ?? "there"}
             </h1>
             <p className="text-sm text-gray-400">
               <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium mr-1 ${roleColor}`}>
@@ -235,8 +301,8 @@ export default async function DashboardPage() {
               <h2 className="text-lg font-semibold text-white">Recent Activity</h2>
             </div>
             <div className="divide-y divide-gray-800">
-              {recentNotifications.length > 0 ? (
-                recentNotifications.map((notif: any) => (
+              {data.recentNotifications.length > 0 ? (
+                data.recentNotifications.map((notif: any) => (
                   <div
                     key={notif.id}
                     className="px-6 py-3.5 flex items-start gap-3 hover:bg-gray-800/50 transition-colors"
@@ -275,13 +341,13 @@ export default async function DashboardPage() {
             </div>
           </div>
 
-          {recentPosts.length > 0 && (
+          {data.recentPosts.length > 0 && (
             <div className="bg-gray-900 rounded-xl border border-gray-800">
               <div className="px-6 py-4 border-b border-gray-800">
                 <h2 className="text-lg font-semibold text-white">Your Recent Posts</h2>
               </div>
               <div className="divide-y divide-gray-800">
-                {recentPosts.map((post: any) => (
+                {data.recentPosts.map((post: any) => (
                   <div
                     key={post.id}
                     className="px-6 py-4 hover:bg-gray-800/50 transition-colors"
@@ -325,13 +391,13 @@ export default async function DashboardPage() {
             </div>
           </div>
 
-          {upcomingEvents.length > 0 && (
+          {data.upcomingEvents.length > 0 && (
             <div className="bg-gray-900 rounded-xl border border-gray-800 p-5">
               <h3 className="text-sm font-semibold text-white mb-4">
                 Upcoming Events
               </h3>
               <div className="space-y-3">
-                {upcomingEvents.map((event: any) => (
+                {data.upcomingEvents.map((event: any) => (
                   <Link
                     key={event.id}
                     href={`/events`}
@@ -367,19 +433,19 @@ export default async function DashboardPage() {
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-400">Followers</span>
                 <span className="text-sm font-medium text-white">
-                  {formatNumber(followersCount)}
+                  {formatNumber(data.followersCount)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-400">Following</span>
                 <span className="text-sm font-medium text-white">
-                  {formatNumber(followingCount)}
+                  {formatNumber(data.followingCount)}
                 </span>
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-sm text-gray-400">Connections</span>
                 <span className="text-sm font-medium text-white">
-                  {formatNumber(connectionsCount)}
+                  {formatNumber(data.connectionsCount)}
                 </span>
               </div>
             </div>

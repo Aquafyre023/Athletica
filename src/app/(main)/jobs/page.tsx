@@ -1,43 +1,125 @@
+"use client";
+
 import Link from "next/link";
+import { useSearchParams } from "next/navigation";
 import { Plus } from "lucide-react";
-import { createClient } from "@/lib/supabase/server";
-import { getJobs } from "@/actions/job";
+import { Suspense, useEffect, useMemo, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import { Button } from "@/components/ui/button";
 import { JobCard } from "@/components/jobs/job-card";
 import { JobFilters } from "@/components/jobs/job-filters";
+import type { JobWithPoster } from "@/types";
 
-interface JobsPageProps {
-  searchParams: Promise<{
-    query?: string;
-    type?: string;
-    category?: string;
-    sport?: string;
-    page?: string;
-  }>;
+function escapeLike(value: string) {
+  return value.replace(/[*%_]/g, (c) => `*${c}`);
 }
 
-export default async function JobsPage({ searchParams }: JobsPageProps) {
-  const params = await searchParams;
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+function JobsSkeleton() {
+  return (
+    <div className="max-w-6xl mx-auto space-y-6">
+      <div className="flex items-center justify-between">
+        <div className="space-y-2">
+          <div className="h-7 w-72 rounded bg-muted animate-pulse" />
+          <div className="h-4 w-44 rounded bg-muted animate-pulse" />
+        </div>
+        <div className="h-10 w-32 rounded-lg bg-muted animate-pulse" />
+      </div>
+      <div className="h-24 rounded-xl bg-muted animate-pulse" />
+      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {Array.from({ length: 6 }, (_, i) => (
+          <div key={i} className="h-52 rounded-xl bg-muted animate-pulse" />
+        ))}
+      </div>
+    </div>
+  );
+}
 
-  if (!user) return null;
+function JobsInner() {
+  const searchParams = useSearchParams();
+  const supabase = useMemo(() => createClient(), []);
 
-  const page = params.page ? parseInt(params.page, 10) : 1;
+  const query = searchParams.get("query") ?? undefined;
+  const type = searchParams.get("type") ?? undefined;
+  const category = searchParams.get("category") ?? undefined;
+  const sport = searchParams.get("sport") ?? undefined;
+  const rawPage = searchParams.get("page");
+  const page = rawPage && !isNaN(parseInt(rawPage, 10)) ? parseInt(rawPage, 10) : 1;
 
-  const result = await getJobs({
-    query: params.query,
-    type: params.type as "FULL_TIME" | "PART_TIME" | "CONTRACT" | "INTERNSHIP" | "VOLUNTEER" | undefined,
-    category: params.category as "COACHING" | "SCOUTING" | "MEDICAL" | "MEDIA" | "MANAGEMENT" | "TRAINING" | "FACILITY" | undefined,
-    sport: params.sport,
-    page,
-    pageSize: 12,
-  });
+  const requestKey = [query, type, category, sport, page].join("|");
+  const [result, setResult] = useState<{
+    requestKey: string;
+    jobs: JobWithPoster[];
+    total: number;
+    totalPages: number;
+  }>();
+  const loading = !result || result.requestKey !== requestKey;
 
-  const totalPages = result.totalPages;
-  const currentPage = result.page;
+  useEffect(() => {
+    let alive = true;
+
+    const pageSize = 12;
+    const skip = (page - 1) * pageSize;
+
+    let request = supabase
+      .from("jobs")
+      .select(
+        "*, poster:posterId(id, name, avatarUrl, role, team), applications:jobId(count)",
+        { count: "exact" }
+      )
+      .eq("isActive", true)
+      .order("createdAt", { ascending: false })
+      .range(skip, skip + pageSize - 1);
+
+    if (query) {
+      const pattern = `%${escapeLike(query)}%`;
+      request = request.or(
+        `title.ilike.${pattern},description.ilike.${pattern},company.ilike.${pattern}`
+      );
+    }
+    if (type) request = request.eq("type", type);
+    if (category) request = request.eq("category", category);
+    if (sport) request = request.eq("sport", sport);
+
+    Promise.resolve(request)
+      .then(({ data, count }) => {
+        if (!alive) return;
+        const jobs = (data ?? []).map((row) => {
+          const { applications, ...rest } = row;
+          return {
+            ...rest,
+            _count: { applications: applications?.[0]?.count ?? 0 },
+          };
+        }) as JobWithPoster[];
+        setResult({
+          requestKey: [query, type, category, sport, page].join("|"),
+          jobs,
+          total: count ?? 0,
+          totalPages: count ? Math.ceil(count / pageSize) : 0,
+        });
+      })
+      .catch(() => {
+        if (!alive) return;
+        setResult({
+          requestKey: [query, type, category, sport, page].join("|"),
+          jobs: [],
+          total: 0,
+          totalPages: 0,
+        });
+      });
+
+    return () => {
+      alive = false;
+    };
+  }, [query, type, category, sport, page, supabase]);
+
+  if (loading) return <JobsSkeleton />;
+
+  const currentPage = page;
+  const { jobs, total, totalPages } = result ?? {
+    jobs: [] as JobWithPoster[],
+    total: 0,
+    totalPages: 0,
+  };
 
   return (
     <div className="max-w-6xl mx-auto space-y-6">
@@ -45,7 +127,7 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
         <div>
           <h1 className="text-2xl font-bold text-foreground">Sports Jobs & Opportunities</h1>
           <p className="text-sm text-muted-foreground mt-0.5">
-            {result.total} job{result.total === 1 ? "" : "s"} available
+            {total} job{total === 1 ? "" : "s"} available
           </p>
         </div>
         <Link href="/jobs/new">
@@ -60,7 +142,7 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
         <JobFilters />
       </div>
 
-      {result.data.length === 0 ? (
+      {jobs.length === 0 ? (
         <div className="flex flex-col items-center justify-center py-16">
           <div className="h-16 w-16 rounded-full bg-secondary flex items-center justify-center mb-4">
             <svg
@@ -79,14 +161,14 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
           </div>
           <h3 className="text-lg font-medium text-foreground">No jobs found</h3>
           <p className="text-sm text-muted-foreground mt-1">
-            {params.query || params.type || params.category || params.sport
+            {query || type || category || sport
               ? "Try adjusting your filters or search terms."
               : "Be the first to post a job opportunity."}
           </p>
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {result.data.map((job) => (
+          {jobs.map((job) => (
             <JobCard key={job.id} job={job} />
           ))}
         </div>
@@ -97,10 +179,10 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
           {currentPage > 1 && (
             <Link
               href={`/jobs?${new URLSearchParams({
-                ...(params.query ? { query: params.query } : {}),
-                ...(params.type ? { type: params.type } : {}),
-                ...(params.category ? { category: params.category } : {}),
-                ...(params.sport ? { sport: params.sport } : {}),
+                ...(query ? { query } : {}),
+                ...(type ? { type } : {}),
+                ...(category ? { category } : {}),
+                ...(sport ? { sport } : {}),
                 page: String(currentPage - 1),
               }).toString()}`}
               className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground hover:bg-accent/50"
@@ -132,10 +214,10 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
                   <Link
                     key={item}
                     href={`/jobs?${new URLSearchParams({
-                      ...(params.query ? { query: params.query } : {}),
-                      ...(params.type ? { type: params.type } : {}),
-                      ...(params.category ? { category: params.category } : {}),
-                      ...(params.sport ? { sport: params.sport } : {}),
+                      ...(query ? { query } : {}),
+                      ...(type ? { type } : {}),
+                      ...(category ? { category } : {}),
+                      ...(sport ? { sport } : {}),
                       page: String(item),
                     }).toString()}`}
                     className={`inline-flex h-9 w-9 items-center justify-center rounded-lg text-sm font-medium transition-colors ${
@@ -152,10 +234,10 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
           {currentPage < totalPages && (
             <Link
               href={`/jobs?${new URLSearchParams({
-                ...(params.query ? { query: params.query } : {}),
-                ...(params.type ? { type: params.type } : {}),
-                ...(params.category ? { category: params.category } : {}),
-                ...(params.sport ? { sport: params.sport } : {}),
+                ...(query ? { query } : {}),
+                ...(type ? { type } : {}),
+                ...(category ? { category } : {}),
+                ...(sport ? { sport } : {}),
                 page: String(currentPage + 1),
               }).toString()}`}
               className="inline-flex items-center gap-1 rounded-lg border border-border bg-card px-3 py-2 text-sm font-medium text-foreground hover:bg-accent/50"
@@ -166,5 +248,13 @@ export default async function JobsPage({ searchParams }: JobsPageProps) {
         </div>
       )}
     </div>
+  );
+}
+
+export default function JobsPage() {
+  return (
+    <Suspense fallback={<JobsSkeleton />}>
+      <JobsInner />
+    </Suspense>
   );
 }

@@ -1,123 +1,204 @@
-import { notFound } from "next/navigation";
-import { prisma } from "@/lib/prisma";
-import { createClient } from "@/lib/supabase/server";
+"use client";
+
+import * as React from "react";
+import { notFound, useParams } from "next/navigation";
+import { createClient } from "@/lib/supabase/client";
 import { FullProfile } from "@/components/profile/full-profile";
-import type { PostLike, PostWithAuthor, SavedPost } from "@/types";
 
-export default async function ProfilePage({
-  params,
-}: {
-  params: Promise<{ id: string }>;
-}) {
-  const { id } = await params;
+export default function ProfilePage() {
+  const params = useParams();
+  const id = String(params.id);
+  const supabase = createClient();
 
-  const supabase = await createClient();
-  const {
-    data: { user: authUser },
-  } = await supabase.auth.getUser();
+  const [profileUser, setProfileUser] = React.useState<any>(null);
+  const [authUserId, setAuthUserId] = React.useState<string | null>(null);
+  const [followersCount, setFollowersCount] = React.useState(0);
+  const [followingCount, setFollowingCount] = React.useState(0);
+  const [postsCount, setPostsCount] = React.useState(0);
+  const [connectionStatus, setConnectionStatus] = React.useState<any>(null);
+  const [enrichedPosts, setEnrichedPosts] = React.useState<any[]>([]);
+  const [loading, setLoading] = React.useState(true);
+  const [notFoundState, setNotFoundState] = React.useState(false);
 
-  const profileUser = await prisma.user.findUnique({
-    where: { id },
-    include: { profile: true },
-  });
+  React.useEffect(() => {
+    let alive = true;
+    setLoading(true);
 
-  if (!profileUser) {
-    notFound();
-  }
+    (async () => {
+      const supabase = createClient();
+      const {
+        data: { user: authUser },
+      } = await supabase.auth.getUser();
+      if (!alive) return;
 
-  const isOwnProfile = authUser?.id === id;
+      const authId = authUser?.id ?? null;
+      setAuthUserId(authId);
 
-  const [
-    followersCount,
-    followingCount,
-    postsCount,
-    connectionStatus,
-  ] = await Promise.all([
-    prisma.connection.count({
-      where: { receiverId: id, status: "ACCEPTED" },
-    }),
-    prisma.connection.count({
-      where: { requesterId: id, status: "ACCEPTED" },
-    }),
-    prisma.post.count({ where: { authorId: id } }),
-    isOwnProfile
-      ? null
-      : prisma.connection.findFirst({
-          where: {
-            OR: [
-              { requesterId: authUser?.id ?? "", receiverId: id },
-              { requesterId: id, receiverId: authUser?.id ?? "" },
-            ],
-          },
-        }),
-  ]);
-
-  const userPosts = await prisma.post.findMany({
-    where: { authorId: id },
-    include: {
-      author: {
-        select: {
-          id: true,
-          name: true,
-          avatarUrl: true,
-          role: true,
-          sport: true,
-          team: true,
-        },
-      },
-      _count: { select: { likes: true, comments: true } },
-    },
-    orderBy: { createdAt: "desc" },
-    take: 20,
-  });
-
-  const postIds = userPosts.map((p: any) => p.id);
-  const [likes, saves] = authUser
-    ? await Promise.all([
-        prisma.postLike.findMany({
-          where: { userId: authUser.id, postId: { in: postIds } },
-          select: { postId: true },
-        }),
-        prisma.savedPost.findMany({
-          where: { userId: authUser.id, postId: { in: postIds } },
-          select: { postId: true },
-        }),
-      ])
-    : [[], []];
-
-  const likedSet = new Set(likes.map((l: any) => l.postId));
-  const savedSet = new Set(saves.map((s: any) => s.postId));
-
-  const enrichedPosts: PostWithAuthor[] = userPosts.map((p: any) => ({
-    ...p,
-    author: {
-      ...p.author,
-      _count: {
-        followers: followersCount,
-        following: followingCount,
-      },
-    },
-    likedByMe: likedSet.has(p.id),
-    savedByMe: savedSet.has(p.id),
-  }));
-
-  const connStatusData = connectionStatus
-    ? {
-        status: connectionStatus.status,
-        connectionId: connectionStatus.id,
-        isRequester: connectionStatus.requesterId === authUser?.id,
+      const { data: profileUserData, error } = await supabase
+        .from("users")
+        .select("*, profile:profiles(*)")
+        .eq("id", id)
+        .single();
+      if (!alive) return;
+      if (error || !profileUserData) {
+        setNotFoundState(true);
+        setLoading(false);
+        return;
       }
-    : null;
+
+      const profileUserDataSafe = {
+        ...profileUserData,
+        profile: profileUserData.profile ?? null,
+      };
+
+      const isOwnProfile = authId === id;
+
+      const [followersRes, followingRes, postsRes] = await Promise.all([
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("receiverId", id)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("requesterId", id)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("posts")
+          .select("*", { count: "exact", head: true })
+          .eq("authorId", id),
+      ]);
+      if (!alive) return;
+
+      const followersCountData = followersRes.count ?? 0;
+      const followingCountData = followingRes.count ?? 0;
+      const postsCountData = postsRes.count ?? 0;
+
+      let connectionStatusData = null;
+      if (!isOwnProfile && authId) {
+        const { data: conn } = await supabase
+          .from("connections")
+          .select("id, status, requesterId")
+          .or(
+            `and(requesterId.eq.${authId},receiverId.eq.${id}),and(requesterId.eq.${id},receiverId.eq.${authId})`
+          )
+          .maybeSingle();
+        if (!alive) return;
+        connectionStatusData = conn
+          ? {
+              status: conn.status,
+              connectionId: conn.id,
+              isRequester: conn.requesterId === authId,
+            }
+          : null;
+      }
+
+      const { data: userPosts } = await supabase
+        .from("posts")
+        .select("*, author:authorId(id, name, avatarUrl, role, sport, team)")
+        .eq("authorId", id)
+        .order("createdAt", { ascending: false })
+        .range(0, 19);
+      if (!alive) return;
+
+      const postIds = (userPosts ?? []).map((p: any) => p.id);
+
+      let likedIds: string[] = [];
+      let savedIds: string[] = [];
+      if (authId && postIds.length > 0) {
+        const [likesRes, savesRes] = await Promise.all([
+          supabase
+            .from("post_likes")
+            .select("postId")
+            .in("postId", postIds)
+            .eq("userId", authId),
+          supabase
+            .from("saved_posts")
+            .select("postId")
+            .in("postId", postIds)
+            .eq("userId", authId),
+        ]);
+        if (!alive) return;
+        likedIds = (likesRes.data ?? []).map((l: any) => l.postId);
+        savedIds = (savesRes.data ?? []).map((s: any) => s.postId);
+      }
+
+      const likedSet = new Set(likedIds);
+      const savedSet = new Set(savedIds);
+
+      const enrichedPostsData = (userPosts ?? []).map((p: any) => ({
+        ...p,
+        author: p.author
+          ? {
+              ...p.author,
+              _count: {
+                followers: followersCountData,
+                following: followingCountData,
+              },
+            }
+          : {
+              id: p.authorId,
+              name: null,
+              avatarUrl: null,
+              role: "",
+              sport: null,
+              team: null,
+              _count: {
+                followers: followersCountData,
+                following: followingCountData,
+              },
+            },
+        likedByMe: likedSet.has(p.id),
+        savedByMe: savedSet.has(p.id),
+      }));
+
+      setProfileUser(profileUserDataSafe);
+      setFollowersCount(followersCountData);
+      setFollowingCount(followingCountData);
+      setPostsCount(postsCountData);
+      setConnectionStatus(connectionStatusData);
+      setEnrichedPosts(enrichedPostsData);
+      setLoading(false);
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, [id]);
+
+  if (notFoundState) notFound();
+
+  if (loading || !profileUser) {
+    return (
+      <div className="max-w-4xl mx-auto pb-12 bg-[#0a0a0f] min-h-screen">
+        <div className="h-48 sm:h-64 rounded-t-xl bg-gray-800 animate-pulse" />
+        <div className="px-4 sm:px-8 pb-6 -mt-16">
+          <div className="h-24 w-24 rounded-full border-4 border-[#0a0a0f] bg-gray-700 animate-pulse" />
+          <div className="mt-4 h-7 w-48 bg-gray-800 rounded animate-pulse" />
+          <div className="mt-2 h-4 w-64 bg-gray-800 rounded animate-pulse" />
+        </div>
+        <div className="px-4 sm:px-8 py-4 grid grid-cols-3 gap-4">
+          {[0, 1, 2].map((i) => (
+            <div
+              key={i}
+              className="h-20 rounded-xl border border-gray-800 bg-gray-900 animate-pulse"
+            />
+          ))}
+        </div>
+      </div>
+    );
+  }
 
   return (
     <FullProfile
       profileUser={profileUser}
-      currentUserId={authUser?.id ?? null}
-      isOwnProfile={isOwnProfile}
+      currentUserId={authUserId}
+      isOwnProfile={authUserId === id}
       followersCount={followersCount}
       followingCount={followingCount}
       postsCount={postsCount}
-      connectionStatus={connStatusData}
+      connectionStatus={connectionStatus}
       enrichedPosts={enrichedPosts}
     />
   );

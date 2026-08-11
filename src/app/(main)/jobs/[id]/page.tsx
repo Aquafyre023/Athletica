@@ -1,4 +1,7 @@
-import { notFound, redirect } from "next/navigation";
+"use client";
+
+import * as React from "react";
+import { notFound, useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -11,11 +14,11 @@ import {
   Star,
 } from "lucide-react";
 import { formatDistanceToNowStrict, format } from "date-fns";
-import { createClient } from "@/lib/supabase/server";
-import { getJobById } from "@/actions/job";
+import { createClient } from "@/lib/supabase/client";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar } from "@/components/ui/avatar";
 import { JobApplyButton } from "@/components/jobs/job-apply-button";
+import type { JobWithPoster } from "@/types";
 
 const TYPE_COLORS: Record<string, string> = {
   FULL_TIME: "bg-green-500/15 text-green-400",
@@ -59,28 +62,106 @@ function formatSalary(min?: number | null, max?: number | null, currency?: strin
   return null;
 }
 
-interface JobDetailPageProps {
-  params: Promise<{ id: string }>;
-}
+export default function JobDetailPage() {
+  const params = useParams();
+  const router = useRouter();
+  const id = String(params.id);
 
-export default async function JobDetailPage({ params }: JobDetailPageProps) {
-  const { id } = await params;
+  const [job, setJob] = React.useState<JobWithPoster | null>(null);
+  const [hasApplied, setHasApplied] = React.useState(false);
+  const [loading, setLoading] = React.useState(true);
+  const [notFoundState, setNotFoundState] = React.useState(false);
 
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+  React.useEffect(() => {
+    let alive = true;
+    setLoading(true);
 
-  if (!user) redirect("/sign-in");
+    async function load() {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+      if (!alive) return;
+      if (!user) {
+        router.replace("/sign-in");
+        return;
+      }
 
-  const result = await getJobById(id);
+      const { data: jobData, error } = await supabase
+        .from("jobs")
+        .select("*, poster:posterId(id, name, avatarUrl, role, team)")
+        .eq("id", id)
+        .single();
+      if (!alive) return;
+      if (error || !jobData) {
+        setNotFoundState(true);
+        setLoading(false);
+        return;
+      }
 
-  if (!result.data) {
-    notFound();
+      const { count: applications } = await supabase
+        .from("job_applications")
+        .select("*", { count: "exact", head: true })
+        .eq("jobId", id);
+
+      const { data: application } = await supabase
+        .from("job_applications")
+        .select("id")
+        .eq("jobId", id)
+        .eq("applicantId", user.id)
+        .maybeSingle();
+
+      if (!alive) return;
+      setJob({
+        ...jobData,
+        poster: jobData.poster,
+        _count: { applications: applications ?? 0 },
+      } as JobWithPoster);
+      setHasApplied(!!application);
+      setLoading(false);
+    }
+
+    load();
+
+    return () => {
+      alive = false;
+    };
+  }, [id, router]);
+
+  if (notFoundState) notFound();
+
+  if (loading || !job) {
+    return (
+      <div className="max-w-4xl mx-auto space-y-6 animate-pulse">
+        <div className="h-4 w-24 bg-muted rounded" />
+        <div className="rounded-lg border bg-card text-card-foreground shadow-sm">
+          <div className="p-6 space-y-4">
+            <div className="h-7 w-2/3 bg-muted rounded" />
+            <div className="h-4 w-1/2 bg-muted rounded" />
+            <div className="h-4 w-1/3 bg-muted rounded" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+          <div className="lg:col-span-2 space-y-6">
+            <div className="rounded-lg border bg-card text-card-foreground shadow-sm p-6 space-y-3">
+              <div className="h-5 w-40 bg-muted rounded" />
+              <div className="h-3 w-full bg-muted rounded" />
+              <div className="h-3 w-full bg-muted rounded" />
+              <div className="h-3 w-2/3 bg-muted rounded" />
+            </div>
+          </div>
+          <div className="space-y-4">
+            <div className="rounded-lg border bg-card text-card-foreground shadow-sm p-6 space-y-3">
+              <div className="h-5 w-32 bg-muted rounded" />
+              <div className="h-3 w-full bg-muted rounded" />
+              <div className="h-3 w-full bg-muted rounded" />
+            </div>
+          </div>
+        </div>
+      </div>
+    );
   }
 
-  const job = result.data;
-  const hasApplied = (job as unknown as { hasApplied?: boolean }).hasApplied ?? false;
   const salary = formatSalary(job.salaryMin, job.salaryMax, job.salaryCurrency);
   const timeAgo = formatDistanceToNowStrict(new Date(job.createdAt), {
     addSuffix: true,

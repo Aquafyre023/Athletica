@@ -1,83 +1,131 @@
-import { createClient } from "@/lib/supabase/server";
-import { getSessionUser } from "@/lib/session";
+"use client";
+
+import * as React from "react";
+import { createClient } from "@/lib/supabase/client";
 
 import { CreatePost } from "@/components/feed/create-post";
 import { PostFeed } from "@/components/feed/post-feed";
 import { UserSummaryCard } from "@/components/feed/user-summary-card";
+import type { PostWithAuthor } from "@/types";
 
-export default async function FeedPage() {
-  const supabase = await createClient();
-  const user = await getSessionUser();
+interface DbUser {
+  id: string;
+  name: string | null;
+  avatarUrl: string | null;
+  role: string;
+  sport: string | null;
+  team: string | null;
+  location: string | null;
+  position: string | null;
+  subscriptionTier?: string;
+}
 
-  if (!user) return null;
+export default function FeedPage() {
+  const supabase = createClient();
+  const [user, setUser] = React.useState<{ id: string } | null>(null);
+  const [dbUser, setDbUser] = React.useState<DbUser | null>(null);
+  const [posts, setPosts] = React.useState<PostWithAuthor[] | null>(null);
+  const [connectionsCount, setConnectionsCount] = React.useState(0);
+  const [postsCount, setPostsCount] = React.useState(0);
 
-  const { data: dbUser } = await supabase
-    .from("users")
-    .select("id, name, avatarUrl, role, sport, team, location, position, subscriptionTier")
-    .eq("id", user.id)
-    .single();
+  React.useEffect(() => {
+    let alive = true;
 
-  if (!dbUser) return null;
+    (async () => {
+      const {
+        data: { user: u },
+      } = await supabase.auth.getUser();
+      if (!u) return;
+      if (!alive) return;
+      setUser({ id: u.id });
 
-  const { data: posts } = await supabase
-    .from("posts")
-    .select("id, authorId, content, type, mediaUrl, createdAt, author:authorId(id, name, avatarUrl, role, sport, team)")
-    .order("createdAt", { ascending: false })
-    .limit(20);
+      const { data: dbU } = await supabase
+        .from("users")
+        .select("id, name, avatarUrl, role, sport, team, location, position, subscriptionTier")
+        .eq("id", u.id)
+        .single();
+      if (!dbU) return;
+      if (!alive) return;
+      setDbUser({
+        ...(dbU as DbUser),
+        subscriptionTier: dbU.subscriptionTier ?? undefined,
+      });
 
-  const { count: connectionsCount } = await supabase
-    .from("connections")
-    .select("*", { count: "exact", head: true })
-    .or(`requesterId.eq.${user.id},receiverId.eq.${user.id}`)
-    .eq("status", "ACCEPTED");
+      const { data: rawPosts } = await supabase
+        .from("posts")
+        .select("id, authorId, content, type, imageUrl, videoUrl, likesCount, commentsCount, sharesCount, createdAt, author:authorId(id, name, avatarUrl, role, sport, team)")
+        .order("createdAt", { ascending: false })
+        .limit(20);
 
-  const { count: postsCount } = await supabase
-    .from("posts")
-    .select("*", { count: "exact", head: true })
-    .eq("authorId", user.id);
+      const { count: connCount } = await supabase
+        .from("connections")
+        .select("*", { count: "exact", head: true })
+        .or(`requesterId.eq.${u.id},receiverId.eq.${u.id}`)
+        .eq("status", "ACCEPTED");
 
-  const postIds = (posts ?? []).map((p: any) => p.id);
+      const { count: myPosts } = await supabase
+        .from("posts")
+        .select("*", { count: "exact", head: true })
+        .eq("authorId", u.id);
 
-  let allLikes: any[] = [];
-  let likedByMe: any[] = [];
-  let savedByMe: any[] = [];
+      if (!alive) return;
 
-  if (postIds.length > 0) {
-    const [likesRes, likedRes, savedRes] = await Promise.all([
-      supabase
-        .from("post_likes")
-        .select("id, userId, postId, user:userId(id, name, avatarUrl)")
-        .in("postId", postIds),
-      supabase
-        .from("post_likes")
-        .select("id, postId")
-        .in("postId", postIds)
-        .eq("userId", user.id),
-      supabase
-        .from("saved_posts")
-        .select("id, postId")
-        .in("postId", postIds)
-        .eq("userId", user.id),
-    ]);
-    allLikes = likesRes.data ?? [];
-    likedByMe = likedRes.data ?? [];
-    savedByMe = savedRes.data ?? [];
+      const postIds = (rawPosts ?? []).map((p: any) => p.id);
+
+      let likedByMe: any[] = [];
+      let savedByMe: any[] = [];
+
+      if (postIds.length > 0) {
+        const [likedRes, savedRes] = await Promise.all([
+          supabase
+            .from("post_likes")
+            .select("id, postId")
+            .in("postId", postIds)
+            .eq("userId", u.id),
+          supabase
+            .from("saved_posts")
+            .select("id, postId")
+            .in("postId", postIds)
+            .eq("userId", u.id),
+        ]);
+        likedByMe = likedRes.data ?? [];
+        savedByMe = savedRes.data ?? [];
+      }
+
+      const enrichedPosts = (rawPosts ?? []).map((post: any) => ({
+        ...post,
+        likedByMe: likedByMe.some((l) => l.postId === post.id),
+        savedByMe: savedByMe.some((s) => s.postId === post.id),
+        comments: [],
+      }));
+
+      setPosts(enrichedPosts as PostWithAuthor[]);
+      setConnectionsCount(connCount ?? 0);
+      setPostsCount(myPosts ?? 0);
+    })();
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (!user || !dbUser || !posts) {
+    return (
+      <div className="flex gap-6">
+        <div className="flex-1 min-w-0 space-y-4">
+          <div className="h-24 rounded-xl border border-border bg-card animate-pulse" />
+          <div className="h-64 rounded-xl border border-border bg-card animate-pulse" />
+        </div>
+      </div>
+    );
   }
-
-  const enrichedPosts = (posts ?? []).map((post: any) => ({
-    ...post,
-    likes: allLikes.filter((l) => l.postId === post.id).slice(0, 3),
-    likedByMe: likedByMe.some((l) => l.postId === post.id),
-    savedByMe: savedByMe.some((s) => s.postId === post.id),
-    comments: [],
-  }));
 
   return (
     <div className="flex gap-6">
       <div className="hidden xl:block w-[300px] shrink-0">
         <UserSummaryCard
           user={dbUser}
-          stats={{ connections: connectionsCount ?? 0, posts: postsCount ?? 0 }}
+          stats={{ connections: connectionsCount, posts: postsCount }}
         />
       </div>
 
@@ -86,7 +134,7 @@ export default async function FeedPage() {
           user={{ name: dbUser.name, avatarUrl: dbUser.avatarUrl }}
         />
         <div className="mt-4">
-          <PostFeed posts={enrichedPosts} currentUserId={user.id} />
+          <PostFeed posts={posts} currentUserId={user.id} />
         </div>
       </div>
 

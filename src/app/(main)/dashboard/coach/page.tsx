@@ -1,7 +1,8 @@
-import { redirect } from "next/navigation";
+"use client";
+
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { prisma } from "@/lib/prisma";
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import { formatRelativeTime, formatNumber } from "@/lib/utils";
 import {
   Users,
@@ -17,105 +18,157 @@ import {
   Briefcase,
 } from "lucide-react";
 
-export default async function CoachDashboardPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export default function CoachDashboardPage() {
+  const [user, setUser] = useState<any>(null);
+  const [followersCount, setFollowersCount] = useState(0);
+  const [totalConnections, setTotalConnections] = useState(0);
+  const [recentPosts, setRecentPosts] = useState<any[]>([]);
+  const [athletesConnected, setAthletesConnected] = useState<any[]>([]);
+  const [upcomingEvents, setUpcomingEvents] = useState<any[]>([]);
+  const [certifications, setCertifications] = useState<any[]>([]);
+  const [availability, setAvailability] = useState("NOT_AVAILABLE");
+  const [loading, setLoading] = useState(true);
 
-  if (!user) redirect("/sign-in");
+  useEffect(() => {
+    let alive = true;
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: {
-      id: true,
-      name: true,
-      avatarUrl: true,
-      role: true,
-      sport: true,
-      subscriptionTier: true,
-    },
-  });
+    async function load() {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-  if (!dbUser) redirect("/sign-in");
+      if (!user) {
+        if (alive) setLoading(false);
+        return;
+      }
 
-  const profile = await prisma.profile.findUnique({
-    where: { userId: user.id },
-  });
+      const userId = user.id;
 
-  const [
-    followersCount,
-    connectionsAsRequester,
-    connectionsAsReceiver,
-    recentPosts,
-    athletesConnected,
-    upcomingEvents,
-    certifications,
-  ] = await Promise.all([
-    prisma.connection.count({
-      where: { receiverId: user.id, status: "ACCEPTED" },
-    }),
-    prisma.connection.findMany({
-      where: { requesterId: user.id, status: "ACCEPTED" },
-      select: { receiverId: true },
-    }),
-    prisma.connection.findMany({
-      where: { receiverId: user.id, status: "ACCEPTED" },
-      select: { requesterId: true },
-    }),
-    prisma.post.findMany({
-      where: { authorId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-      include: {
-        _count: { select: { likes: true, comments: true } },
-      },
-    }),
-    prisma.user.findMany({
-      where: {
-        role: "ATHLETE",
-        isOnboarded: true,
-        OR: [
-          {
-            sentConnections: {
-              some: { receiverId: user.id, status: "ACCEPTED" },
-            },
+      const [
+        profileRes,
+        followersRes,
+        connectionsAsRequesterRes,
+        connectionsAsReceiverRes,
+        recentPostsRes,
+        upcomingEventsRes,
+      ] = await Promise.all([
+        supabase
+          .from("profiles")
+          .select("availability,certifications")
+          .eq("userId", userId)
+          .maybeSingle(),
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("receiverId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("connections")
+          .select("receiverId")
+          .eq("requesterId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("connections")
+          .select("requesterId")
+          .eq("receiverId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("posts")
+          .select("id,content,createdAt")
+          .eq("authorId", userId)
+          .order("createdAt", { ascending: false })
+          .limit(5),
+        supabase
+          .from("events")
+          .select("id,title,location,startTime")
+          .eq("creatorId", userId)
+          .gte("startTime", new Date().toISOString())
+          .order("startTime", { ascending: true })
+          .limit(5),
+      ]);
+
+      if (!alive) return;
+
+      let recentPosts = recentPostsRes.data ?? [];
+
+      if (recentPosts.length > 0) {
+        const countRows = await Promise.all(
+          recentPosts.map(async (post: any) => {
+            const [likesRes, commentsRes] = await Promise.all([
+              supabase
+                .from("post_likes")
+                .select("*", { count: "exact", head: true })
+                .eq("postId", post.id),
+              supabase
+                .from("comments")
+                .select("*", { count: "exact", head: true })
+                .eq("postId", post.id),
+            ]);
+            return {
+              postId: post.id,
+              likes: likesRes.count ?? 0,
+              comments: commentsRes.count ?? 0,
+            };
+          })
+        );
+
+        const countMap = new Map(countRows.map((c) => [c.postId, c]));
+
+        recentPosts = recentPosts.map((post: any) => ({
+          ...post,
+          _count: {
+            likes: countMap.get(post.id)?.likes ?? 0,
+            comments: countMap.get(post.id)?.comments ?? 0,
           },
-          {
-            receivedConnections: {
-              some: { requesterId: user.id, status: "ACCEPTED" },
-            },
-          },
-        ],
-      },
-      select: {
-        id: true,
-        name: true,
-        avatarUrl: true,
-        sport: true,
-        position: true,
-        profile: {
-          select: { headline: true, availability: true, skills: true },
-        },
-      },
-      take: 10,
-      orderBy: { updatedAt: "desc" },
-    }),
-    prisma.event.findMany({
-      where: {
-        creatorId: user.id,
-        startTime: { gte: new Date() },
-      },
-      orderBy: { startTime: "asc" },
-      take: 5,
-    }),
-    Promise.resolve(profile?.certifications ?? []),
-  ]);
+        }));
+      }
 
-  const totalConnections =
-    connectionsAsRequester.length + connectionsAsReceiver.length;
+      const connectedIds = [
+        ...(connectionsAsRequesterRes.data ?? []).map((c: any) => c.receiverId),
+        ...(connectionsAsReceiverRes.data ?? []).map((c: any) => c.requesterId),
+      ];
 
-  const availability = profile?.availability ?? "NOT_AVAILABLE";
+      let athletesConnected: any[] = [];
+      if (connectedIds.length > 0) {
+        const { data } = await supabase
+          .from("users")
+          .select(
+            "id,name,avatarUrl,sport,position,profile:userId(id,headline,availability,skills)"
+          )
+          .in("id", connectedIds)
+          .eq("role", "ATHLETE")
+          .eq("isOnboarded", true)
+          .order("updatedAt", { ascending: false })
+          .limit(10);
+        athletesConnected = data ?? [];
+      }
+
+      if (!alive) return;
+
+      setUser(user);
+      setFollowersCount(followersRes.count ?? 0);
+      setTotalConnections(
+        (connectionsAsRequesterRes.data?.length ?? 0) +
+          (connectionsAsReceiverRes.data?.length ?? 0)
+      );
+      setRecentPosts(recentPosts);
+      setAthletesConnected(athletesConnected);
+      setUpcomingEvents(upcomingEventsRes.data ?? []);
+      setCertifications(profileRes.data?.certifications ?? []);
+      setAvailability(profileRes.data?.availability ?? "NOT_AVAILABLE");
+      setLoading(false);
+    }
+
+    load();
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (loading) return <DashboardSkeleton />;
+
   const availabilityConfig: Record<string, { label: string; color: string; dotColor: string }> = {
     OPEN_TO_WORK: {
       label: "Open to Work",
@@ -437,6 +490,48 @@ export default async function CoachDashboardPage() {
                 );
               })}
             </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="max-w-6xl mx-auto pb-12">
+      <div className="mb-8">
+        <div className="flex items-center gap-3 mb-1">
+          <div className="h-12 w-12 rounded-xl bg-gray-800 animate-pulse" />
+          <div className="space-y-2">
+            <div className="h-6 w-56 bg-gray-800 rounded animate-pulse" />
+            <div className="h-4 w-72 bg-gray-800 rounded animate-pulse" />
+          </div>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        {[...Array(4)].map((_, i) => (
+          <div key={i} className="bg-gray-900 rounded-xl border border-gray-800 p-5">
+            <div className="h-10 w-10 rounded-lg bg-gray-800 mb-3 animate-pulse" />
+            <div className="h-6 w-16 bg-gray-800 rounded mb-1 animate-pulse" />
+            <div className="h-4 w-20 bg-gray-800 rounded animate-pulse" />
+          </div>
+        ))}
+      </div>
+      <div className="grid lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-gray-900 rounded-xl border border-gray-800 p-6 space-y-3">
+            <div className="h-5 w-32 bg-gray-800 rounded animate-pulse" />
+            <div className="h-3 w-full bg-gray-800 rounded animate-pulse" />
+            <div className="h-3 w-3/4 bg-gray-800 rounded animate-pulse" />
+            <div className="h-3 w-2/3 bg-gray-800 rounded animate-pulse" />
+          </div>
+        </div>
+        <div className="space-y-6">
+          <div className="bg-gray-900 rounded-xl border border-gray-800 p-5 space-y-3">
+            <div className="h-5 w-24 bg-gray-800 rounded animate-pulse" />
+            <div className="h-9 w-full bg-gray-800 rounded animate-pulse" />
+            <div className="h-9 w-full bg-gray-800 rounded animate-pulse" />
           </div>
         </div>
       </div>

@@ -1,7 +1,8 @@
-import { redirect } from "next/navigation";
+"use client";
+
 import Link from "next/link";
-import { createClient } from "@/lib/supabase/server";
-import { prisma } from "@/lib/prisma";
+import { useEffect, useState } from "react";
+import { createClient } from "@/lib/supabase/client";
 import { formatRelativeTime, formatNumber } from "@/lib/utils";
 import {
   Users,
@@ -21,86 +22,160 @@ import {
   Play,
 } from "lucide-react";
 
-export default async function AthleteDashboardPage() {
-  const supabase = await createClient();
-  const {
-    data: { user },
-  } = await supabase.auth.getUser();
+export default function AthleteDashboardPage() {
+  const [user, setUser] = useState<any>(null);
+  const [dbUser, setDbUser] = useState<any>(null);
+  const [profile, setProfile] = useState<any>(null);
+  const [followersCount, setFollowersCount] = useState(0);
+  const [followingCount, setFollowingCount] = useState(0);
+  const [postsCount, setPostsCount] = useState(0);
+  const [recentPosts, setRecentPosts] = useState<any[]>([]);
+  const [upcomingTournaments, setUpcomingTournaments] = useState<any[]>([]);
+  const [recentConnections, setRecentConnections] = useState<any[]>([]);
+  const [loading, setLoading] = useState(true);
 
-  if (!user) redirect("/sign-in");
+  useEffect(() => {
+    let alive = true;
 
-  const dbUser = await prisma.user.findUnique({
-    where: { id: user.id },
-    select: {
-      id: true,
-      name: true,
-      avatarUrl: true,
-      role: true,
-      sport: true,
-      position: true,
-      team: true,
-      height: true,
-      weight: true,
-      age: true,
-      bio: true,
-      experience: true,
-      subscriptionTier: true,
-    },
-  });
+    async function load() {
+      const supabase = createClient();
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-  if (!dbUser) redirect("/sign-in");
+      if (!user) {
+        if (alive) setLoading(false);
+        return;
+      }
 
-  const profile = await prisma.profile.findUnique({
-    where: { userId: user.id },
-  });
+      const userId = user.id;
 
-  const [
-    followersCount,
-    followingCount,
-    postsCount,
-    recentPosts,
-    upcomingTournaments,
-    recentConnections,
-  ] = await Promise.all([
-    prisma.connection.count({
-      where: { receiverId: user.id, status: "ACCEPTED" },
-    }),
-    prisma.connection.count({
-      where: { requesterId: user.id, status: "ACCEPTED" },
-    }),
-    prisma.post.count({ where: { authorId: user.id } }),
-    prisma.post.findMany({
-      where: { authorId: user.id },
-      orderBy: { createdAt: "desc" },
-      take: 5,
-      include: {
-        _count: { select: { likes: true, comments: true } },
-      },
-    }),
-    prisma.tournament.findMany({
-      where: {
-        startTime: { gte: new Date() },
-      },
-      orderBy: { startTime: "asc" },
-      take: 4,
-    }),
-    prisma.connection.findMany({
-      where: {
-        OR: [{ requesterId: user.id }, { receiverId: user.id }],
-        status: "ACCEPTED",
-      },
-      include: {
-        requester: {
-          select: { id: true, name: true, avatarUrl: true, role: true, sport: true },
-        },
-        receiver: {
-          select: { id: true, name: true, avatarUrl: true, role: true, sport: true },
-        },
-      },
-      orderBy: { updatedAt: "desc" },
-      take: 5,
-    }),
-  ]);
+      const [
+        dbUserRes,
+        profileRes,
+        followersRes,
+        followingRes,
+        postsRes,
+        recentPostsRes,
+        tournamentsRes,
+        connectionsRes,
+      ] = await Promise.all([
+        supabase
+          .from("users")
+          .select("id,name,avatarUrl,role,sport,position,team,height,weight,age,bio,experience,subscriptionTier")
+          .eq("id", userId)
+          .maybeSingle(),
+        supabase.from("profiles").select("*").eq("userId", userId).maybeSingle(),
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("receiverId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("connections")
+          .select("*", { count: "exact", head: true })
+          .eq("requesterId", userId)
+          .eq("status", "ACCEPTED"),
+        supabase
+          .from("posts")
+          .select("*", { count: "exact", head: true })
+          .eq("authorId", userId),
+        supabase
+          .from("posts")
+          .select("id,content,type,createdAt")
+          .eq("authorId", userId)
+          .order("createdAt", { ascending: false })
+          .limit(5),
+        supabase
+          .from("tournaments")
+          .select("id,title,location,startTime")
+          .gte("startTime", new Date().toISOString())
+          .order("startTime", { ascending: true })
+          .limit(4),
+        supabase
+          .from("connections")
+          .select(
+            "id,requesterId,receiverId,status,updatedAt,requester:requesterId(id,name,avatarUrl,role,sport),receiver:receiverId(id,name,avatarUrl,role,sport)"
+          )
+          .or(`requesterId.eq.${userId},receiverId.eq.${userId}`)
+          .eq("status", "ACCEPTED")
+          .order("updatedAt", { ascending: false })
+          .limit(5),
+      ]);
+
+      if (!alive) return;
+
+      const dbUser = dbUserRes.data ?? null;
+      const profile = profileRes.data ?? null;
+
+      if (!dbUser) {
+        if (alive) {
+          setUser(user);
+          setLoading(false);
+        }
+        return;
+      }
+
+      let recentPosts = recentPostsRes.data ?? [];
+
+      if (recentPosts.length > 0) {
+        const countRows = await Promise.all(
+          recentPosts.map(async (post: any) => {
+            const [likesRes, commentsRes] = await Promise.all([
+              supabase
+                .from("post_likes")
+                .select("*", { count: "exact", head: true })
+                .eq("postId", post.id),
+              supabase
+                .from("comments")
+                .select("*", { count: "exact", head: true })
+                .eq("postId", post.id),
+            ]);
+            return {
+              postId: post.id,
+              likes: likesRes.count ?? 0,
+              comments: commentsRes.count ?? 0,
+            };
+          })
+        );
+
+        const countMap = new Map(
+          countRows.map((c) => [c.postId, c])
+        );
+
+        recentPosts = recentPosts.map((post: any) => ({
+          ...post,
+          _count: {
+            likes: countMap.get(post.id)?.likes ?? 0,
+            comments: countMap.get(post.id)?.comments ?? 0,
+          },
+        }));
+      }
+
+      if (!alive) return;
+
+      setUser(user);
+      setDbUser(dbUser);
+      setProfile(profile);
+      setFollowersCount(followersRes.count ?? 0);
+      setFollowingCount(followingRes.count ?? 0);
+      setPostsCount(postsRes.count ?? 0);
+      setRecentPosts(recentPosts);
+      setUpcomingTournaments(tournamentsRes.data ?? []);
+      setRecentConnections(connectionsRes.data ?? []);
+      setLoading(false);
+    }
+
+    load();
+
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  if (loading) return <DashboardSkeleton />;
+
+  if (!dbUser) return null;
 
   const profileViews = Math.floor(followersCount * 2.3 + postsCount * 1.5);
 
@@ -426,6 +501,57 @@ export default async function AthleteDashboardPage() {
               </div>
             </div>
           )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function DashboardSkeleton() {
+  return (
+    <div className="max-w-6xl mx-auto pb-12">
+      <div className="mb-8">
+        <div className="flex items-center gap-3 mb-1">
+          <div className="h-12 w-12 rounded-xl bg-gray-800 animate-pulse" />
+          <div className="space-y-2">
+            <div className="h-6 w-56 bg-gray-800 rounded animate-pulse" />
+            <div className="h-4 w-72 bg-gray-800 rounded animate-pulse" />
+          </div>
+        </div>
+      </div>
+      <div className="bg-gray-900 rounded-xl border border-gray-800 p-6 mb-8">
+        <div className="h-4 w-40 bg-gray-800 rounded mb-3 animate-pulse" />
+        <div className="h-2.5 bg-gray-800 rounded-full mb-4 animate-pulse" />
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2">
+          {[...Array(8)].map((_, i) => (
+            <div key={i} className="h-4 w-24 bg-gray-800 rounded animate-pulse" />
+          ))}
+        </div>
+      </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
+        {[...Array(4)].map((_, i) => (
+          <div key={i} className="bg-gray-900 rounded-xl border border-gray-800 p-5">
+            <div className="h-10 w-10 rounded-lg bg-gray-800 mb-3 animate-pulse" />
+            <div className="h-6 w-16 bg-gray-800 rounded mb-1 animate-pulse" />
+            <div className="h-4 w-20 bg-gray-800 rounded animate-pulse" />
+          </div>
+        ))}
+      </div>
+      <div className="grid lg:grid-cols-3 gap-6">
+        <div className="lg:col-span-2 space-y-6">
+          <div className="bg-gray-900 rounded-xl border border-gray-800 p-6 space-y-3">
+            <div className="h-5 w-32 bg-gray-800 rounded animate-pulse" />
+            <div className="h-3 w-full bg-gray-800 rounded animate-pulse" />
+            <div className="h-3 w-3/4 bg-gray-800 rounded animate-pulse" />
+            <div className="h-3 w-2/3 bg-gray-800 rounded animate-pulse" />
+          </div>
+        </div>
+        <div className="space-y-6">
+          <div className="bg-gray-900 rounded-xl border border-gray-800 p-5 space-y-3">
+            <div className="h-5 w-24 bg-gray-800 rounded animate-pulse" />
+            <div className="h-9 w-full bg-gray-800 rounded animate-pulse" />
+            <div className="h-9 w-full bg-gray-800 rounded animate-pulse" />
+          </div>
         </div>
       </div>
     </div>
